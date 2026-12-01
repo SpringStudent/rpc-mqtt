@@ -27,6 +27,12 @@ dubbo侧重于内网跨服务之间调用，rpc-mqtt则侧重于不同网络服�
 
 首先你需要一个mqtt broker, 代码可参考rpc-mqtt-demo;
 
+#### 路由与上下文约定
+
+* 提供方配置 `routeKey`，只订阅 `rpc/mqtt/req/{routeKey}`；调用方配置 `replyTopicPrefix`，订阅 `rpc/mqtt/res/{replyTopicPrefix}` 收自己的回执，多实例互不干扰。
+* **`routeKey` 必须全局唯一**。MQTT 会把同一 topic 的消息复制投递给所有订阅者，若多个提供方共用同一个 `routeKey`，一次请求会被它们全部执行（副作用重复），调用方只采用最先到达的那份回执。框架无法在协议层阻止，只能在检测到冲突时输出 error 日志。
+* `RpcMqttContext` 的 `attributes` 与报文共用同一个 Map：提供方在业务方法里写入的内容会随响应回传给调用方，因此**只能放可被 JSON 序列化的对象**（字符串、数字、Map/List、普通 JavaBean）。放入数据源、连接等对象会导致发布响应时序列化失败，整次调用退化成 invoke error。
+
 #### 其他想法
 
 可以基于mqtt broker的发布-订阅模式，做服务治理的工作；

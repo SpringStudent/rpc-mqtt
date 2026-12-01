@@ -62,25 +62,35 @@ public class RpcMqttInvoker extends RpcMqttClient {
                 throw new IllegalStateException("call error,online remote size is zero");
             }
         }
-        // 未指定目标时随机选择一个在线提供方；显式指定则校验其在线，保证定点下发
+        // 未指定目标时随机选择一个在线提供方；显式指定则校验其在线，保证定点下发。
+        // 注意：目标与回执主题只在本次调用内生效，不能留在调用方的 req 上——
+        // 否则复用同一个 req 时会被钉死到某台提供方，负载均衡静默失效。
         String routeKey = rpcMqttReq.getRouteKey();
         if (StringUtils.isBlank(routeKey)) {
             routeKey = doSelect(onlineRemotes);
-            rpcMqttReq.setRouteKey(routeKey);
         } else if (!onlineRemotes.contains(routeKey)) {
             throw new IllegalStateException("call error,remote routeKey is offline: " + routeKey);
         }
         // 未显式指定回执主题时，兜底为本调用端实例专属主题（reply-to：回执路由与提供方身份解耦）
-        if (StringUtils.isBlank(rpcMqttReq.getReplyTopic())) {
+        String replyTopic = StringUtils.isBlank(rpcMqttReq.getReplyTopic()) ? this.replyTopic : rpcMqttReq.getReplyTopic();
+
+        String originRouteKey = rpcMqttReq.getRouteKey();
+        String originReplyTopic = rpcMqttReq.getReplyTopic();
+        try {
+            // 调用期间让 filter 也能读到本次调用的目标与回执主题，调用结束后恢复原值
+            rpcMqttReq.setRouteKey(routeKey);
             rpcMqttReq.setReplyTopic(replyTopic);
+            RpcMqttChain chain = new RpcMqttChain(filters, req -> {
+                RpcMqttCall rpcMqttCall = newRpcMqttCall(req);
+                // req 已在上面设置 routeKey，按目标提供方请求主题发布
+                RpcMqttInvoker.this.mqttClient.publish(Constants.rpcReqTopic(req.getRouteKey()), Constants.mqttMessage(req), null, new PublishActionListener(req, rpcMqttCall));
+                return new RpcMqttResult(rpcMqttCall);
+            });
+            return (RpcMqttCall) (chain.doFilter(rpcMqttReq).getResult());
+        } finally {
+            rpcMqttReq.setRouteKey(originRouteKey);
+            rpcMqttReq.setReplyTopic(originReplyTopic);
         }
-        RpcMqttChain chain = new RpcMqttChain(filters, req -> {
-            RpcMqttCall rpcMqttCall = newRpcMqttCall(req);
-            // req 已在上面设置 routeKey，按目标提供方请求主题发布
-            RpcMqttInvoker.this.mqttClient.publish(Constants.rpcReqTopic(req.getRouteKey()), Constants.mqttMessage(req), null, new PublishActionListener(req, rpcMqttCall));
-            return new RpcMqttResult(rpcMqttCall);
-        });
-        return (RpcMqttCall) (chain.doFilter(rpcMqttReq).getResult());
     }
 
     private RpcMqttCall newRpcMqttCall(RpcMqttReq rpcMqttReq) {
@@ -134,7 +144,14 @@ public class RpcMqttInvoker extends RpcMqttClient {
 
     @Override
     public void destroy() throws MqttException {
-        calls.clear();
+        // 先结束在途调用：calls 清空后，超时任务也取不到 future，调用方会一直阻塞到自己的超时
+        // （无参 get() 则是永久阻塞），所以这里必须主动唤醒
+        for (Long reqId : calls.keySet()) {
+            RpcMqttCall call = calls.remove(reqId);
+            if (call != null) {
+                call.completeExceptionally(new IllegalStateException("rpc mqtt invoker is destroyed, reqId = " + reqId));
+            }
+        }
         remoteOnlineManager.clear();
         super.destroy();
     }

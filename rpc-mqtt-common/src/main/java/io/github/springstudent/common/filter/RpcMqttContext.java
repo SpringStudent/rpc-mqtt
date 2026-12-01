@@ -5,6 +5,17 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
+ * RPC 调用上下文：既作为报文字段（{@code RpcMqttPayLoad#attributes}）的载体，
+ * 也作为当前线程的上下文（{@link #getContext()}）。
+ * <p>
+ * 两个使用约定：
+ * <ul>
+ *     <li>由 payload 通过 {@code getRpcMqttContext()} 创建的上下文，其 attributes 与报文
+ *     共用同一个 Map。因此写入的内容会随请求/响应一起序列化传输，只应放可 JSON 序列化的对象。</li>
+ *     <li>作为线程上下文使用时，绑定与恢复由 filter 负责（见
+ *     {@code ClientContextFilter}/{@code ServerContextFilter}），业务代码不要自己 remove。</li>
+ * </ul>
+ *
  * @author ZhouNing
  * @date 2025/7/28 13:59
  **/

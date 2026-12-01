@@ -96,11 +96,17 @@ public class Constants {
         }
     }
 
-    public static MqttMessage heartBeat(String routeKey) {
+    /**
+     * 心跳报文：payload 为发送方的实例标识（mqtt clientId），
+     * 供同一 routeKey 下的冲突检测区分实例；调用方从 topic 末段解析 routeKey，不依赖 payload。
+     *
+     * @author ZhouNing
+     **/
+    public static MqttMessage heartBeat(String instanceId) {
         MqttMessage mqttMessage = new MqttMessage();
         mqttMessage.setQos(QosType.QOS_EXACTLY_ONCE.type());
         mqttMessage.setRetained(false);
-        mqttMessage.setPayload(routeKey.getBytes(StandardCharsets.UTF_8));
+        mqttMessage.setPayload(instanceId.getBytes(StandardCharsets.UTF_8));
         return mqttMessage;
     }
 
