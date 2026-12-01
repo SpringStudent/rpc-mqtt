@@ -15,6 +15,7 @@ public class RpcMqttInvokeTestNoSpring {
         RpcMqttConfig rpcMqttConfig = new RpcMqttConfig();
         rpcMqttConfig.setMqttBrokerAddress("tcp://localhost:1883");
         rpcMqttConfig.setMqttClientId("service_call2");
+        rpcMqttConfig.setReplyTopicPrefix("service_call2");
         rpcMqttConfig.setMqttUsername("-1");
         rpcMqttConfig.setMqttPassword("15ead68628334b4d851df1badb8be508");
         rpcMqttConfig.setMqttKeepAliveInterval(60);

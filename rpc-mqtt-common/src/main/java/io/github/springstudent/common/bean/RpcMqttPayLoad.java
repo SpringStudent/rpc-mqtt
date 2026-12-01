@@ -13,7 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public abstract class RpcMqttPayLoad {
     protected long reqId;
 
-    protected String clientId;
+    /** 路由键：请求指定目标服务提供方，响应携带来源提供方 */
+    protected String routeKey;
 
     protected Map<String, Object> attributes = new ConcurrentHashMap<String, Object>(4);
 
@@ -29,12 +30,12 @@ public abstract class RpcMqttPayLoad {
         this.reqId = reqId;
     }
 
-    public String getClientId() {
-        return clientId;
+    public String getRouteKey() {
+        return routeKey;
     }
 
-    public void setClientId(String clientId) {
-        this.clientId = clientId;
+    public void setRouteKey(String routeKey) {
+        this.routeKey = routeKey;
     }
 
     public RpcMqttContext getRpcMqttContext() {

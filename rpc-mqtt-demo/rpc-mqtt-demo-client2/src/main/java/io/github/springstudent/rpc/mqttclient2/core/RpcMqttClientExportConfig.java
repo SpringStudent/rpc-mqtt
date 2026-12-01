@@ -22,6 +22,7 @@ public class RpcMqttClientExportConfig {
         RpcMqttConfig rpcMqttConfig = new RpcMqttConfig();
         rpcMqttConfig.setMqttBrokerAddress("tcp://localhost:1883");
         rpcMqttConfig.setMqttClientId("service_client_222");
+        rpcMqttConfig.setRouteKey("service_client_222");
         rpcMqttConfig.setMqttUsername("-1");
         rpcMqttConfig.setMqttPassword("15ead68628334b4d851df1badb8be508");
         rpcMqttConfig.setMqttKeepAliveInterval(60);

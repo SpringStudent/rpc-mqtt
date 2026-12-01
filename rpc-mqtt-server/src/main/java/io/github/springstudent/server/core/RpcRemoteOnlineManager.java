@@ -15,21 +15,21 @@ public class RpcRemoteOnlineManager {
 
     private final Map<String, Long> remoteHeartbeatMap = new ConcurrentHashMap<>();
 
-    public void heartBeat(String clientId) {
-        if (clientId == null) {
+    public void heartBeat(String routeKey) {
+        if (routeKey == null) {
             return;
         }
-        remoteHeartbeatMap.put(clientId, System.currentTimeMillis());
+        remoteHeartbeatMap.put(routeKey, System.currentTimeMillis());
     }
 
     public List<String> onlineRemotes() {
         List<String> result = new ArrayList<>();
         long now = System.currentTimeMillis();
-        remoteHeartbeatMap.forEach((aClientId, aLong) -> {
-            if ((now - aLong) <= Constants.RPC_MQTT_HEARTBEAT_TIMEOUT * 1.2 * 1000L) {
-                result.add(aClientId);
+        remoteHeartbeatMap.forEach((routeKey, heartbeatAt) -> {
+            if ((now - heartbeatAt) <= Constants.RPC_MQTT_HEARTBEAT_TIMEOUT * 1.2 * 1000L) {
+                result.add(routeKey);
             } else {
-                remoteHeartbeatMap.remove(aClientId, aLong);
+                remoteHeartbeatMap.remove(routeKey, heartbeatAt);
             }
         });
         return result;

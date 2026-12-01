@@ -33,16 +33,21 @@ public class RpcMqttInvoker extends RpcMqttClient {
     private final Map<Long, RpcMqttCall> calls = new ConcurrentHashMap<>(128);
     private final RpcRemoteOnlineManager remoteOnlineManager = new RpcRemoteOnlineManager();
 
+    /** 本调用端实例专属回执主题 rpc/mqtt/res/{prefix}，提供方按请求中的 replyTopic 回执到此 */
+    private String replyTopic;
+
     public void start(RpcMqttConfig rpcMqttConfig) throws MqttException, InterruptedException {
         super.mqttConfig(rpcMqttConfig);
+        // 回执主题实例前缀须非空且 topic 安全，据此生成并订阅本实例专属回执主题
+        Constants.checkRouteKey(rpcMqttConfig.getReplyTopicPrefix());
+        this.replyTopic = Constants.rpcReplyTopic(rpcMqttConfig.getReplyTopicPrefix());
         super.addFilter(new ServerContextFilter());
-        this.recieveExecutor = ThreadUtils.newBoundedThreadPool(rpcMqttConfig.getRecieveExecutorNums(), new NamedThreadFactory("rpc-mqtt-invoker-"));
+        this.recieveExecutor = ThreadUtils.newBoundedThreadPool(rpcMqttConfig.getRecieveExecutorNums(), new NamedThreadFactory("rpc-mqtt-invoker-", true));
         this.initLatch = new CountDownLatch(1);
         super.connect(rpcMqttConfig);
         if (!initLatch.await(rpcMqttConfig.getMqttConnectionTimeout(), TimeUnit.SECONDS)) {
             throw new IllegalStateException("init rpcMqttInvoker error,connect timeout");
         }
-        ;
     }
 
     public RpcMqttCall call(RpcMqttReq rpcMqttReq) throws Exception {
@@ -57,22 +62,22 @@ public class RpcMqttInvoker extends RpcMqttClient {
                 throw new IllegalStateException("call error,online remote size is zero");
             }
         }
-        String clientId = null;
-        if (rpcMqttReq.isBroadcastInvoke()) {
-            // 广播模式：clientId 置空，请求扇出给所有在线服务提供方。
-            // 每个提供方都会收到并处理请求，消费者取最先到达的响应，
-            // 后续响应自动丢弃（fastest-responder 语义）。
-            // 不支持多结果聚合，如需收集全部结果应在调用方自行循环。
-            rpcMqttReq.setClientId(null);
-        } else if (rpcMqttReq.getClientId() == null) {
-            clientId = doSelect(onlineRemotes);
-            rpcMqttReq.setClientId(clientId);
-        } else if (!onlineRemotes.contains(rpcMqttReq.getClientId())) {
-            throw new IllegalStateException("call error,remote clientId is offline: " + rpcMqttReq.getClientId());
+        // 未指定目标时随机选择一个在线提供方；显式指定则校验其在线，保证定点下发
+        String routeKey = rpcMqttReq.getRouteKey();
+        if (StringUtils.isBlank(routeKey)) {
+            routeKey = doSelect(onlineRemotes);
+            rpcMqttReq.setRouteKey(routeKey);
+        } else if (!onlineRemotes.contains(routeKey)) {
+            throw new IllegalStateException("call error,remote routeKey is offline: " + routeKey);
+        }
+        // 未显式指定回执主题时，兜底为本调用端实例专属主题（reply-to：回执路由与提供方身份解耦）
+        if (StringUtils.isBlank(rpcMqttReq.getReplyTopic())) {
+            rpcMqttReq.setReplyTopic(replyTopic);
         }
         RpcMqttChain chain = new RpcMqttChain(filters, req -> {
             RpcMqttCall rpcMqttCall = newRpcMqttCall(req);
-            RpcMqttInvoker.this.mqttClient.publish(Constants.RPC_MQTT_REQ_TOPIC, Constants.mqttMessage(req), null, new PublishActionListener(req, rpcMqttCall));
+            // req 已在上面设置 routeKey，按目标提供方请求主题发布
+            RpcMqttInvoker.this.mqttClient.publish(Constants.rpcReqTopic(req.getRouteKey()), Constants.mqttMessage(req), null, new PublishActionListener(req, rpcMqttCall));
             return new RpcMqttResult(rpcMqttCall);
         });
         return (RpcMqttCall) (chain.doFilter(rpcMqttReq).getResult());
@@ -97,6 +102,12 @@ public class RpcMqttInvoker extends RpcMqttClient {
         }
     }
 
+    /** 从形如 rpc/mqtt/heartbeat/{routeKey} 的 topic 末段解析路由键 */
+    private String routeKeyOf(String topic) {
+        int idx = topic.lastIndexOf('/');
+        return idx >= 0 ? topic.substring(idx + 1) : topic;
+    }
+
     protected String doSelect(List<String> onlineRemotes) {
         int length = onlineRemotes.size();
         return onlineRemotes.get(ThreadLocalRandom.current().nextInt(length));
@@ -109,8 +120,8 @@ public class RpcMqttInvoker extends RpcMqttClient {
     @Override
     public void connectComplete(boolean reconnect, String serverURI) {
         try {
-            //connect succes then subscribe
-            super.subscribe(new String[]{Constants.RPC_MQTT_RES_TOPIC, Constants.RPC_MQTT_HEARTBEAT_TOPIC});
+            //connect succes then subscribe：本实例回执主题 + 全部提供方心跳（按 routeKey 通配）
+            super.subscribe(new String[]{replyTopic, Constants.rpcHeartbeatTopicFilter()});
             subscribeTime = System.currentTimeMillis();
             //let start method continue
             if (initLatch.getCount() > 0) {
@@ -133,13 +144,13 @@ public class RpcMqttInvoker extends RpcMqttClient {
         recieveExecutor.execute(() -> {
             String payload = new String(message.getPayload(), StandardCharsets.UTF_8);
             try {
-                //heartBeat payload
-                if (topic.equals(Constants.RPC_MQTT_HEARTBEAT_TOPIC)) {
-                    remoteOnlineManager.heartBeat(payload);
-                } else if (topic.equals(Constants.RPC_MQTT_RES_TOPIC)) {
-                    //response payload
+                if (topic.startsWith(Constants.RPC_MQTT_HEARTBEAT_TOPIC + "/")) {
+                    //心跳：routeKey 从 topic 末段解析（rpc/mqtt/heartbeat/{routeKey}）
+                    remoteOnlineManager.heartBeat(routeKeyOf(topic));
+                } else if (topic.startsWith(Constants.RPC_MQTT_RES_TOPIC + "/")) {
+                    //回执：按 reqId 分发到对应调用，同时用来源 routeKey 刷新在线状态
                     RpcMqttRes rpcMqttRes = GsonUtil.toJavaObject(payload, RpcMqttRes.class);
-                    remoteOnlineManager.heartBeat(rpcMqttRes.getClientId());
+                    remoteOnlineManager.heartBeat(rpcMqttRes.getRouteKey());
                     RpcMqttCall call = removeFuture(rpcMqttRes.getReqId());
                     if (call != null) {
                         call.complete(rpcMqttRes);

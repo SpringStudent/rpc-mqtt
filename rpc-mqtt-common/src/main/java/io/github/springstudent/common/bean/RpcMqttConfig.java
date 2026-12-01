@@ -11,6 +11,12 @@ public class RpcMqttConfig {
 
     private String mqttClientId;
 
+    /** 路由键（RpcMqttRemote 使用）：本服务提供方在 RPC 总线中的地址，订阅 rpc/mqtt/req/{routeKey}，不透明标识，可为任意自定义目标 */
+    private String routeKey;
+
+    /** 回执主题实例前缀（RpcMqttInvoker 使用）：生成并订阅实例专属回执主题 rpc/mqtt/res/{prefix}，多实例互不冲突 */
+    private String replyTopicPrefix;
+
     private Integer mqttConnectionTimeout;
 
     private Integer mqttKeepAliveInterval;
@@ -37,6 +43,22 @@ public class RpcMqttConfig {
 
     public void setMqttClientId(String mqttClientId) {
         this.mqttClientId = mqttClientId;
+    }
+
+    public String getRouteKey() {
+        return routeKey;
+    }
+
+    public void setRouteKey(String routeKey) {
+        this.routeKey = routeKey;
+    }
+
+    public String getReplyTopicPrefix() {
+        return replyTopicPrefix;
+    }
+
+    public void setReplyTopicPrefix(String replyTopicPrefix) {
+        this.replyTopicPrefix = replyTopicPrefix;
     }
 
     public Integer getMqttConnectionTimeout() {
