@@ -81,9 +81,16 @@ public class RpcMqttInvoker extends RpcMqttClient {
             rpcMqttReq.setRouteKey(routeKey);
             rpcMqttReq.setReplyTopic(replyTopic);
             RpcMqttChain chain = new RpcMqttChain(filters, req -> {
+                String topic = Constants.rpcReqTopic(req.getRouteKey());
+                MqttMessage message = Constants.mqttMessage(req);
                 RpcMqttCall rpcMqttCall = newRpcMqttCall(req);
                 // req 已在上面设置 routeKey，按目标提供方请求主题发布
-                RpcMqttInvoker.this.mqttClient.publish(Constants.rpcReqTopic(req.getRouteKey()), Constants.mqttMessage(req), null, new PublishActionListener(req, rpcMqttCall));
+                try {
+                    RpcMqttInvoker.this.mqttClient.publish(topic, message, null, new PublishActionListener(req, rpcMqttCall));
+                } catch (Exception e) {
+                    calls.remove(rpcMqttCall.getReqId(), rpcMqttCall);
+                    throw e;
+                }
                 return new RpcMqttResult(rpcMqttCall);
             });
             return (RpcMqttCall) (chain.doFilter(rpcMqttReq).getResult());
